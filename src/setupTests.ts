@@ -29,11 +29,3 @@ afterEach(() => {
   vi.restoreAllMocks()
   silenceConsole()
 })
-
-vi.mock('secure-file-transfer', () => ({
-  __esModule: true,
-  FileTransfer: class FileTransfer {
-    rescindAll() {}
-  },
-  setStreamSaverMitm: () => {},
-}))

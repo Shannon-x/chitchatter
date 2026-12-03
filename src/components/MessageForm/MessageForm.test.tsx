@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 import { SettingsContext } from 'contexts/SettingsContext'
 import { ShellContext } from 'contexts/ShellContext'
 import { userSettingsContextStubFactory } from 'test-utils/stubs/settingsContext'
+
 import { MessageForm } from './MessageForm'
 
 const mockUserId = 'user-123'

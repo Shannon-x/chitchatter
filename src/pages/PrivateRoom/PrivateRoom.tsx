@@ -11,24 +11,54 @@ import { useThrottledRoomMount } from 'hooks/useThrottledRoomMount'
 import { encryption } from 'services/Encryption'
 import { notification } from 'services/Notification'
 
-interface PublicRoomProps {
+interface PrivateRoomProps {
   userId: string
 }
 
-export function PrivateRoom({ userId }: PublicRoomProps) {
+export function PrivateRoom({ userId }: PrivateRoomProps) {
   const { roomId = '' } = useParams()
+
+  return <PrivateRoomContent key={roomId} roomId={roomId} userId={userId} />
+}
+
+function PrivateRoomContent({
+  roomId,
+  userId,
+}: PrivateRoomProps & { roomId: string }) {
   const { setTitle } = useContext(ShellContext)
   const { t } = useTranslation()
   const canMount = useThrottledRoomMount(roomId)
 
-  const urlParams = new URLSearchParams(window.location.hash.substring(1))
+  const [linkParams] = useState(
+    () => new URLSearchParams(window.location.hash.slice(1))
+  )
+  const linkPassword = linkParams.has('secret') ? null : linkParams.get('pwd')
+  const [secret, setSecret] = useState(
+    linkParams.get('secret') ?? (linkPassword ? null : '')
+  )
 
-  if (allowAdvancedRoomLinkSharing && window.location.hash.length > 0) {
-    // Clear secret from address bar
-    window.history.replaceState(window.history.state, '', '#')
-  }
+  useEffect(() => {
+    if (allowAdvancedRoomLinkSharing && window.location.hash.length > 0) {
+      window.history.replaceState(window.history.state, '', '#')
+    }
+  }, [])
 
-  const [secret, setSecret] = useState(urlParams.get('secret') ?? '')
+  useEffect(() => {
+    if (!linkPassword) return
+
+    let active = true
+    encryption.encodePassword(roomId, linkPassword).then(
+      value => {
+        if (active) setSecret(value)
+      },
+      () => {
+        if (active) setSecret('')
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [linkPassword, roomId])
 
   useEffect(() => {
     notification.requestPermission()
@@ -43,20 +73,12 @@ export function PrivateRoom({ userId }: PublicRoomProps) {
       setSecret(await encryption.encodePassword(roomId, password))
   }
 
-  if (urlParams.has('pwd') && !urlParams.has('secret'))
-    handlePasswordEntered(urlParams.get('pwd') ?? '')
-
-  const awaitingSecret = secret.length === 0
-
-  if (!canMount) {
+  if (!canMount || secret === null) {
     return <WholePageLoading />
   }
 
-  return awaitingSecret ? (
-    <PasswordPrompt
-      isOpen={awaitingSecret}
-      onPasswordEntered={handlePasswordEntered}
-    />
+  return secret.length === 0 ? (
+    <PasswordPrompt isOpen onPasswordEntered={handlePasswordEntered} />
   ) : (
     <Room userId={userId} roomId={roomId} password={secret} />
   )
