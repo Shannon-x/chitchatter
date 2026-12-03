@@ -25,6 +25,7 @@ export class ConnectionTest extends EventTarget {
   hasServerReflexive = false
 
   rtcPeerConnection?: RTCPeerConnection
+  private cleanupRtcTest?: () => void
   rtcConfig: RTCConfiguration
   private signalingServerUrl: string
 
@@ -39,9 +40,11 @@ export class ConnectionTest extends EventTarget {
 
     const { iceServers } = this.rtcConfig
 
-    this.rtcPeerConnection = new RTCPeerConnection({
+    const pc = new RTCPeerConnection({
       iceServers,
     })
+
+    this.rtcPeerConnection = pc
 
     const hasHostCheckTimeout = setTimeout(() => {
       this.hasHost = false
@@ -63,7 +66,7 @@ export class ConnectionTest extends EventTarget {
       )
     }, checkExpirationTime)
 
-    this.rtcPeerConnection.addEventListener('icecandidate', event => {
+    pc.onicecandidate = event => {
       if (event.candidate?.candidate.length) {
         const parsedCandidate = parseCandidate(event.candidate.candidate)
         let eventType: ConnectionTestEvents | undefined
@@ -94,41 +97,52 @@ export class ConnectionTest extends EventTarget {
           new Event(ConnectionTestEvents.CONNECTION_TEST_RESULTS_UPDATED)
         )
       }
-    })
+    }
+
+    this.cleanupRtcTest = () => {
+      clearTimeout(hasHostCheckTimeout)
+      clearTimeout(hasTURNServerCheckTimeout)
+      pc.onicecandidate = null
+      pc.close()
+    }
 
     try {
-      const rtcSessionDescription = await this.rtcPeerConnection.createOffer({
+      const rtcSessionDescription = await pc.createOffer({
         offerToReceiveAudio: true,
       })
 
-      this.rtcPeerConnection.setLocalDescription(rtcSessionDescription)
+      if (this.rtcPeerConnection === pc) {
+        await pc.setLocalDescription(rtcSessionDescription)
+      }
     } catch (_e) {}
   }
 
   destroyRtcPeerConnectionTest() {
-    this.rtcPeerConnection?.close()
+    this.cleanupRtcTest?.()
+    this.cleanupRtcTest = undefined
+    this.rtcPeerConnection = undefined
   }
 
-  async testSignalingConnection(): Promise<SignalingConnection> {
+  async testSignalingConnection(
+    controller = new AbortController()
+  ): Promise<SignalingConnection> {
     const httpUrl = this.signalingServerUrl
       .replace('wss://', 'https://')
       .replace('ws://', 'http://')
 
+    const timeout = setTimeout(() => controller.abort(), 5000)
     try {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 5000)
-
       const resp = await fetch(`${httpUrl}/health`, {
         signal: controller.signal,
       })
-
-      clearTimeout(timeout)
 
       this.signalingConnection = resp.ok
         ? SignalingConnection.CONNECTED
         : SignalingConnection.FAILED
     } catch {
       this.signalingConnection = SignalingConnection.FAILED
+    } finally {
+      clearTimeout(timeout)
     }
 
     this.dispatchEvent(

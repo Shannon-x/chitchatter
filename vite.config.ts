@@ -1,8 +1,6 @@
 /// <reference types="vitest" />
 import path from 'path'
 
-import { fileURLToPath } from 'url'
-
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import svgr from 'vite-plugin-svgr'
@@ -81,15 +79,7 @@ const config = () => {
       }),
     ],
     resolve: {
-      alias: {
-        webtorrent: fileURLToPath(
-          new URL(
-            './node_modules/webtorrent/webtorrent.min.js',
-            import.meta.url
-          )
-        ),
-        ...srcPathAliases,
-      },
+      alias: srcPathAliases,
     },
     test: {
       watch: false,

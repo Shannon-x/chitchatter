@@ -14,6 +14,14 @@ interface PublicRoomProps {
 
 export function PublicRoom({ userId }: PublicRoomProps) {
   const { roomId = '' } = useParams()
+
+  return <PublicRoomContent key={roomId} roomId={roomId} userId={userId} />
+}
+
+function PublicRoomContent({
+  roomId,
+  userId,
+}: PublicRoomProps & { roomId: string }) {
   const { setTitle } = useContext(ShellContext)
   const { t } = useTranslation()
   const canMount = useThrottledRoomMount(roomId)

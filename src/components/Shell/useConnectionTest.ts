@@ -9,7 +9,6 @@ import {
   ConnectionTestEvents,
   SignalingConnection,
 } from 'lib/ConnectionTest'
-import { sleep } from 'lib/sleep'
 
 export interface ConnectionTestResults {
   hasHost: boolean
@@ -20,12 +19,12 @@ export interface ConnectionTestResults {
 const rtcPollInterval = 20 * 1000
 const signalingPollInterval = 30 * 1000
 
-export const useConnectionTest = () => {
+export const useConnectionTest = (enabled: boolean) => {
   const settingsContext = useContext(SettingsContext)
   const { isEnhancedConnectivityEnabled } = settingsContext.getUserSettings()
 
   const { turnConfig, isLoading: isConfigLoading } = useTurnConfig(
-    isEnhancedConnectivityEnabled
+    enabled && isEnhancedConnectivityEnabled
   )
 
   const [hasHost, setHasHost] = useState(false)
@@ -35,87 +34,70 @@ export const useConnectionTest = () => {
   )
 
   useEffect(() => {
-    if (isConfigLoading) {
-      return
-    }
+    setHasHost(false)
+    setHasTURNServer(false)
+    setSignalingConnection(SignalingConnection.SEARCHING)
+    if (!enabled || isConfigLoading) return
 
-    const checkRtcConnection = async () => {
-      const connectionTest = new ConnectionTest(turnConfig, signalingServerUrl)
+    let rtcTest: ConnectionTest
+    let rtcListeners: AbortController
+    let healthRequest: AbortController
+    let healthTimer: ReturnType<typeof setTimeout>
 
-      const handleHasHostChanged = ((event: ConnectionTestEvent) => {
-        setHasHost(event.detail.hasHost)
+    const checkRtcConnection = () => {
+      rtcListeners?.abort()
+      rtcTest?.destroyRtcPeerConnectionTest()
 
-        connectionTest.removeEventListener(
-          ConnectionTestEvents.HAS_HOST_CHANGED,
-          handleHasHostChanged
-        )
-      }) as EventListener
-
-      connectionTest.addEventListener(
+      rtcTest = new ConnectionTest(turnConfig, signalingServerUrl)
+      rtcListeners = new AbortController()
+      const { signal } = rtcListeners
+      const listenerOptions = { signal, once: true }
+      rtcTest.addEventListener(
         ConnectionTestEvents.HAS_HOST_CHANGED,
-        handleHasHostChanged
+        ((event: ConnectionTestEvent) => {
+          setHasHost(event.detail.hasHost)
+        }) as EventListener,
+        listenerOptions
       )
-
-      const handleHasRelayChanged = ((event: ConnectionTestEvent) => {
-        setHasTURNServer(event.detail.hasTURNServer)
-
-        connectionTest.removeEventListener(
-          ConnectionTestEvents.HAS_RELAY_CHANGED,
-          handleHasRelayChanged
-        )
-      }) as EventListener
-
-      connectionTest.addEventListener(
+      rtcTest.addEventListener(
         ConnectionTestEvents.HAS_RELAY_CHANGED,
-        handleHasRelayChanged
+        ((event: ConnectionTestEvent) => {
+          setHasTURNServer(event.detail.hasTURNServer)
+        }) as EventListener,
+        listenerOptions
       )
 
-      setTimeout(() => {
-        connectionTest.removeEventListener(
-          ConnectionTestEvents.HAS_HOST_CHANGED,
-          handleHasHostChanged
-        )
-        connectionTest.removeEventListener(
-          ConnectionTestEvents.HAS_RELAY_CHANGED,
-          handleHasRelayChanged
-        )
-      }, rtcPollInterval)
-
-      try {
-        await connectionTest.initRtcPeerConnectionTest()
-      } catch (e) {
+      void rtcTest.initRtcPeerConnectionTest().catch(error => {
+        if (signal.aborted) return
         setHasHost(false)
         setHasTURNServer(false)
-        console.error(e)
-      }
-
-      return connectionTest
+        console.error(error)
+      })
     }
 
-    ;(async () => {
-      while (true) {
-        const connectionTest = await checkRtcConnection()
-        await sleep(rtcPollInterval)
-        connectionTest.destroyRtcPeerConnectionTest()
-      }
-    })()
-    ;(async () => {
-      while (true) {
-        try {
-          const connectionTest = new ConnectionTest(
-            turnConfig,
-            signalingServerUrl
-          )
-          const result = await connectionTest.testSignalingConnection()
-          setSignalingConnection(result)
-        } catch (_e) {
-          setSignalingConnection(SignalingConnection.FAILED)
-        }
+    let stopped = false
+    const checkSignalingConnection = async () => {
+      healthRequest = new AbortController()
+      const connectionTest = new ConnectionTest(turnConfig, signalingServerUrl)
+      const result = await connectionTest.testSignalingConnection(healthRequest)
+      if (stopped) return
+      setSignalingConnection(result)
+      healthTimer = setTimeout(checkSignalingConnection, signalingPollInterval)
+    }
 
-        await sleep(signalingPollInterval)
-      }
-    })()
-  }, [turnConfig, isConfigLoading])
+    checkRtcConnection()
+    const rtcTimer = setInterval(checkRtcConnection, rtcPollInterval)
+    void checkSignalingConnection()
+
+    return () => {
+      stopped = true
+      clearInterval(rtcTimer)
+      clearTimeout(healthTimer)
+      rtcListeners.abort()
+      rtcTest.destroyRtcPeerConnectionTest()
+      healthRequest.abort()
+    }
+  }, [enabled, turnConfig, isConfigLoading])
 
   return {
     connectionTestResults: { hasHost, hasTURNServer, signalingConnection },

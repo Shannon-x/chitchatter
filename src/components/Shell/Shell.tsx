@@ -146,7 +146,9 @@ export const Shell = ({ appNeedsUpdate, children, userPeerId }: ShellProps) => {
     setIsAlertShowing(true)
   }, [])
 
-  const { connectionTestResults } = useConnectionTest()
+  const { connectionTestResults } = useConnectionTest(
+    typeof roomId === 'string' && isPeerListOpen
+  )
 
   const updatePeer = useCallback(
     (peerId: string, updatedProperties: Partial<Peer>) => {
